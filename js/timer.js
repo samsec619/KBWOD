@@ -10,6 +10,7 @@ export const TIMER_TYPES = [
   { id: 'fortime', label: 'For Time', blurb: 'Finish the work as fast as possible' },
   { id: 'intervals', label: 'Intervals', blurb: 'Work / rest intervals for a number of rounds' },
   { id: 'tabata', label: 'Tabata', blurb: '20s work / 10s rest × 8 rounds' },
+  { id: 'strength', label: 'Strength', blurb: 'Sets × reps with a rest timer between sets' },
 ];
 
 export const DEFAULT_TIMER = {
@@ -18,6 +19,9 @@ export const DEFAULT_TIMER = {
   fortime: { type: 'fortime', cap: 20, rounds: 1 },
   intervals: { type: 'intervals', work: 40, rest: 20, rounds: 10 },
   tabata: { type: 'tabata', work: 20, rest: 10, rounds: 8 },
+  // For strength workouts these are the defaults for newly added exercises;
+  // a quick strength timer uses sets + rest on their own.
+  strength: { type: 'strength', sets: 5, reps: 6, repsMax: 8, rest: 90 },
 };
 
 export function normalizeTimer(t) {
@@ -41,13 +45,50 @@ export function describeTimer(t) {
       return `${t.rounds} × ${t.work}s on / ${t.rest}s off`;
     case 'tabata':
       return `Tabata ${t.rounds} × ${t.work}/${t.rest}`;
+    case 'strength':
+      return 'Strength';
   }
   return '';
 }
 
 /** Total length of the workout in seconds (Infinity if open-ended). Excludes prep. */
 export function totalDuration(t) {
+  if (normalizeTimer(t).type === 'strength') return Infinity; // sets are self-paced
   return buildSegments(t, 0).reduce((sum, s) => sum + s.duration, 0);
+}
+
+// ---------------------------------------------------------------- strength
+
+/** "6–8", "5", with "/side" for unilateral sets. */
+export function repRange(item) {
+  const lo = Number(item.reps) || 1;
+  const hi = Number(item.repsMax) || lo;
+  return (hi > lo ? `${lo}–${hi}` : `${lo}`) + (item.unit === 'side' ? '/side' : '');
+}
+
+/**
+ * Flatten strength items into the ordered list of sets to perform.
+ * Each step says how long to rest after it (0 after the very last set).
+ * With no items (a quick strength timer) the default config describes one lift.
+ */
+export function buildStrengthPlan(items, config) {
+  const t = normalizeTimer({ ...config, type: 'strength' });
+  const list = items && items.length ? items : [{ exerciseId: null, sets: t.sets, reps: t.reps, repsMax: t.repsMax, rest: t.rest }];
+  const steps = [];
+  list.forEach((item, itemIndex) => {
+    const sets = Math.max(1, Number(item.sets) || t.sets);
+    const rest = Math.max(0, Number(item.rest ?? t.rest));
+    for (let set = 1; set <= sets; set++) {
+      steps.push({ itemIndex, set, sets, rest });
+    }
+  });
+  if (steps.length) steps[steps.length - 1].rest = 0;
+  return steps;
+}
+
+/** Rough duration estimate in seconds: ~40s per set plus the rests. */
+export function estimateStrength(items, config) {
+  return buildStrengthPlan(items, config).reduce((sum, s) => sum + 40 + s.rest, 0);
 }
 
 export function buildSegments(t, prepSeconds = 10) {

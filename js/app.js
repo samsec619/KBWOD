@@ -9,6 +9,9 @@ import {
   workElapsed,
   formatTime,
   totalDuration,
+  repRange,
+  buildStrengthPlan,
+  estimateStrength,
   Clock,
 } from './timer.js';
 import { store, uid } from './store.js';
@@ -60,8 +63,12 @@ function itemAmount(item) {
   return `${item.reps}`;
 }
 
+const isStrength = (w) => normalizeTimer(w.timer).type === 'strength';
+
+/** Strength items carry sets; everything else is a plain rep/sec target. */
 function itemLabel(item) {
   const e = ex(item.exerciseId);
+  if (item.sets != null) return `${item.sets} × ${repRange(item)} ${e ? e.name : 'Unknown exercise'}`;
   return `${itemAmount(item)} ${item.unit === 'sec' ? '' : '× '}${e ? e.name : 'Unknown exercise'}`;
 }
 
@@ -76,6 +83,33 @@ function spokenItem(item) {
   if (item.unit === 'sec') return name;
   if (item.unit === 'side') return `${item.reps} ${name}, each side`;
   return `${item.reps} ${name}`;
+}
+
+function restLabel(sec) {
+  sec = Number(sec) || 0;
+  if (!sec) return 'no rest';
+  return sec < 60 ? `${sec}s rest` : `${formatTime(sec)} rest`;
+}
+
+function spokenDuration(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  const parts = [];
+  if (m) parts.push(m === 1 ? '1 minute' : `${m} minutes`);
+  if (s) parts.push(`${s} seconds`);
+  return parts.join(' ') || '0 seconds';
+}
+
+function toStrengthItem(i, t) {
+  return {
+    exerciseId: i.exerciseId,
+    unit: i.unit === 'side' ? 'side' : 'reps',
+    weight: i.weight || '',
+    sets: t.sets,
+    reps: t.reps,
+    repsMax: t.repsMax,
+    rest: t.rest,
+  };
 }
 
 function catLabel(cat) {
@@ -124,12 +158,29 @@ function timerFields(t, prefix) {
         numberField('Rest', `${prefix}.rest`, t.rest, { min: 0, max: 600, step: 5, suffix: 'sec' }) +
         numberField('Rounds', `${prefix}.rounds`, t.rounds, { min: 1, max: 100 });
       break;
+    case 'strength':
+      fields =
+        numberField('Sets', `${prefix}.sets`, t.sets, { min: 1, max: 20 }) +
+        numberField('Reps from', `${prefix}.reps`, t.reps, { min: 1, max: 100 }) +
+        numberField('Reps to', `${prefix}.repsMax`, t.repsMax, { min: 1, max: 100 }) +
+        numberField('Rest between sets', `${prefix}.rest`, t.rest, { min: 0, max: 600, step: 15, suffix: 'sec' });
+      break;
+  }
+  return `<div class="chips wrap">${types}</div>
+    <p class="muted small">${esc(timerHint(t, prefix))}</p>
+    <div class="fields">${fields}</div>`;
+}
+
+function timerHint(t, prefix) {
+  t = normalizeTimer(t);
+  const blurb = (TIMER_TYPES.find((tt) => tt.id === t.type) || {}).blurb || '';
+  if (t.type === 'strength') {
+    return prefix === 'timer'
+      ? `${blurb}. These are the defaults for exercises you add — each exercise can have its own sets, reps and rest.`
+      : `${blurb}. Tap “Set done” after each set and the rest timer starts.`;
   }
   const total = totalDuration(t);
-  const blurb = (TIMER_TYPES.find((tt) => tt.id === t.type) || {}).blurb || '';
-  return `<div class="chips wrap">${types}</div>
-    <p class="muted small">${esc(blurb)}${Number.isFinite(total) ? ` · total ${formatTime(total)}` : ''}</p>
-    <div class="fields">${fields}</div>`;
+  return `${blurb}${Number.isFinite(total) ? ` · total ${formatTime(total)}` : ''}`;
 }
 
 function setPath(obj, path, value) {
@@ -139,12 +190,18 @@ function setPath(obj, path, value) {
   o[keys[keys.length - 1]] = value;
 }
 
+function describeWod(w) {
+  if (!isStrength(w)) return describeTimer(w.timer);
+  const sets = w.items.reduce((n, i) => n + (Number(i.sets) || 0), 0);
+  return `${w.items.length} lift${w.items.length === 1 ? '' : 's'} · ${sets} sets`;
+}
+
 function wodCard(w) {
   const names = w.items.map((i) => (ex(i.exerciseId) || {}).name || 'Unknown').join(' · ');
   return `<a class="card wod-card" href="#/wod/${esc(w.id)}">
     <div class="row between">
       <strong>${esc(w.name)}</strong>
-      <span class="badge badge-${esc(normalizeTimer(w.timer).type)}">${esc(describeTimer(w.timer))}</span>
+      <span class="badge badge-${esc(normalizeTimer(w.timer).type)}">${esc(describeWod(w))}</span>
     </div>
     <p class="muted small clamp">${esc(names)}</p>
   </a>`;
@@ -234,37 +291,79 @@ function openPicker({ title = 'Add exercise', excludeCombos = false, onPick }) {
 
 const views = {};
 
-views.home = () => ({
-  title: 'KB WOD',
-  tab: 'home',
-  html: `
-    <div class="actions-grid">
-      <a class="big-btn primary" href="#/edit/new"><span class="big-icon">＋</span>New WOD</a>
-      <a class="big-btn" href="#/random"><span class="big-icon">⚄</span>Random WOD</a>
-    </div>
-    ${
-      userWods.length
-        ? `<h2>My WODs</h2><div class="stack">${userWods.map(wodCard).join('')}</div>`
-        : ''
-    }
-    <h2>Featured WODs</h2>
-    <div class="stack">${PRESET_WODS.map(wodCard).join('')}</div>`,
-});
+views.home = () => {
+  const mine = userWods.filter((w) => !isStrength(w));
+  return {
+    title: 'KB WOD',
+    tab: 'home',
+    html: `
+      <div class="actions-grid">
+        <a class="big-btn primary" href="#/edit/new" data-action="new"><span class="big-icon">＋</span>New WOD</a>
+        <button class="big-btn" data-action="random"><span class="big-icon">⚄</span>Random WOD</button>
+      </div>
+      ${mine.length ? `<h2>My WODs</h2><div class="stack">${mine.map(wodCard).join('')}</div>` : ''}
+      <h2>Featured WODs</h2>
+      <div class="stack">${PRESET_WODS.filter((w) => !isStrength(w)).map(wodCard).join('')}</div>`,
+    actions: {
+      new: () => (ui.pendingDraft = null),
+      random: () => {
+        if (ui.random.type === 'strength') (ui.random.type = 'any'), (ui.random.result = null);
+        go('#/random');
+      },
+    },
+  };
+};
+
+views.strength = () => {
+  const mine = userWods.filter(isStrength);
+  return {
+    title: 'Strength',
+    tab: 'strength',
+    html: `
+      <p class="muted">Classic sets &amp; reps — e.g. 5 sets of 6–8 reps with 1:30 rest. Tap <strong>Set done</strong>
+        after each set, log your reps and weight, and the rest timer counts you into the next set.</p>
+      <div class="actions-grid">
+        <button class="big-btn primary" data-action="new"><span class="big-icon">＋</span>New strength workout</button>
+        <button class="big-btn" data-action="random"><span class="big-icon">⚄</span>Random strength</button>
+      </div>
+      <button class="btn block" data-action="rest-timer">⏱ Just a sets &amp; rest timer</button>
+      ${mine.length ? `<h2>My strength workouts</h2><div class="stack">${mine.map(wodCard).join('')}</div>` : ''}
+      <h2>Featured strength workouts</h2>
+      <div class="stack">${PRESET_WODS.filter(isStrength).map(wodCard).join('')}</div>`,
+    actions: {
+      new: () => {
+        ui.pendingDraft = { name: '', timer: { ...DEFAULT_TIMER.strength }, items: [] };
+        go('#/edit/new');
+      },
+      random: () => {
+        if (ui.random.type !== 'strength') (ui.random.type = 'strength'), (ui.random.result = null);
+        go('#/random');
+      },
+      'rest-timer': () => {
+        ui.quick = { ...DEFAULT_TIMER.strength };
+        go('#/timer');
+      },
+    },
+  };
+};
 
 views.wod = ([id]) => {
   const w = getWod(id);
   if (!w) return views.notFound();
   const t = normalizeTimer(w.timer);
   const rotates = ['emom', 'intervals', 'tabata'].includes(t.type);
+  const strength = t.type === 'strength';
   return {
     title: w.name,
-    back: '#/',
-    tab: 'home',
+    back: strength ? '#/strength' : '#/',
+    tab: strength ? 'strength' : 'home',
     html: `
       <div class="card">
-        <span class="badge badge-${t.type}">${esc(describeTimer(t))}</span>
+        <span class="badge badge-${t.type}">${esc(describeWod(w))}</span>
         <p class="muted small">${
-          rotates && w.items.length > 1
+          strength
+            ? 'Work through every set of each exercise before moving to the next. Rest timer runs between sets.'
+            : rotates && w.items.length > 1
             ? 'Movements rotate each round, in order.'
             : t.type === 'amrap'
               ? 'Complete the list in order, repeat until time runs out. Tap “+ Round” after each round.'
@@ -279,6 +378,7 @@ views.wod = ([id]) => {
               return `<li>
                 <a href="#/exercise/${esc(i.exerciseId)}"><strong>${esc(itemLabel(i))}</strong></a>
                 ${itemWeight(i) ? `<span class="weight">${esc(itemWeight(i))}</span>` : ''}
+                ${strength ? `<div class="muted small">${esc(restLabel(i.rest))} between sets</div>` : ''}
                 ${e && e.parts ? `<div class="muted small">${esc(describeCombo(e, combos))}</div>` : ''}
               </li>`;
             })
@@ -305,7 +405,7 @@ views.wod = ([id]) => {
         if (!confirm(`Delete “${w.name}”?`)) return;
         userWods = userWods.filter((x) => x.id !== w.id);
         saveUserWods();
-        go('#/');
+        go(strength ? '#/strength' : '#/');
       },
     },
   };
@@ -326,19 +426,21 @@ views.edit = ([id]) => {
   }
   const d = ui.draft;
   d.timer = normalizeTimer(d.timer);
+  const strength = d.timer.type === 'strength';
+  const home = strength ? '#/strength' : '#/';
 
   return {
-    title: id === 'new' ? 'New WOD' : 'Edit WOD',
-    back: id === 'new' ? '#/' : `#/wod/${id}`,
-    tab: 'home',
+    title: `${id === 'new' ? 'New' : 'Edit'} ${strength ? 'Strength Workout' : 'WOD'}`,
+    back: id === 'new' ? home : `#/wod/${id}`,
+    tab: strength ? 'strength' : 'home',
     html: `
       <label class="field">
         <span>Name</span>
         <input type="text" data-bind="name" value="${esc(d.name)}" placeholder="e.g. Monday Burner" maxlength="60">
       </label>
-      <h2>Timer</h2>
+      <h2>Format</h2>
       ${timerFields(d.timer, 'timer')}
-      <h2>Movements</h2>
+      <h2>${strength ? 'Exercises' : 'Movements'}</h2>
       <div class="stack">
         ${
           d.items.length
@@ -356,11 +458,19 @@ views.edit = ([id]) => {
                     </div>
                     ${e && e.parts ? `<p class="muted small">1 rep = ${esc(describeCombo(e, combos))}</p>` : ''}
                     <div class="row gap wrap">
-                      ${numberField('Amount', `items.${i}.reps`, item.reps, { min: 1, max: 999 })}
+                      ${
+                        strength
+                          ? numberField('Sets', `items.${i}.sets`, item.sets, { min: 1, max: 20 }) +
+                            numberField('Reps from', `items.${i}.reps`, item.reps, { min: 1, max: 100 }) +
+                            numberField('Reps to', `items.${i}.repsMax`, item.repsMax, { min: 1, max: 100 }) +
+                            numberField('Rest', `items.${i}.rest`, item.rest, { min: 0, max: 600, step: 15, suffix: 'sec' })
+                          : numberField('Amount', `items.${i}.reps`, item.reps, { min: 1, max: 999 })
+                      }
                       <label class="field">
                         <span>Unit</span>
                         <select data-bind="items.${i}.unit">
                           ${Object.entries(UNIT_LABELS)
+                            .filter(([k]) => !strength || k !== 'sec')
                             .map(([k, v]) => `<option value="${k}" ${item.unit === k ? 'selected' : ''}>${v}</option>`)
                             .join('')}
                         </select>
@@ -377,29 +487,44 @@ views.edit = ([id]) => {
                   </div>`;
                 })
                 .join('')
-            : '<p class="muted center">No movements yet.</p>'
+            : `<p class="muted center">No ${strength ? 'exercises' : 'movements'} yet.</p>`
         }
       </div>
       <button class="btn block" data-action="add-item">＋ Add exercise</button>
       <div class="row gap sticky-actions">
-        <a class="btn grow" href="${id === 'new' ? '#/' : `#/wod/${esc(id)}`}" data-action="cancel">Cancel</a>
+        <a class="btn grow" href="${id === 'new' ? home : `#/wod/${esc(id)}`}" data-action="cancel">Cancel</a>
         <button class="btn primary grow" data-action="save">Save</button>
       </div>`,
     onInput(key, value) {
-      if (key.endsWith('.reps') || key.startsWith('timer.')) value = Number(value) || 0;
+      if (/\.(reps|repsMax|sets|rest)$/.test(key) || key.startsWith('timer.')) value = Number(value) || 0;
       setPath(d, key, value);
       if (key.startsWith('timer.')) refreshTotals();
       return key.endsWith('.unit'); // re-render not needed except to keep things tidy
     },
     actions: {
       'timer-type': (el) => {
+        const wasStrength = d.timer.type === 'strength';
         d.timer = { ...DEFAULT_TIMER[el.dataset.value] };
+        if (d.timer.type === 'strength' && !wasStrength) {
+          d.items = d.items.map((i) => toStrengthItem(i, d.timer));
+        } else if (d.timer.type !== 'strength' && wasStrength) {
+          d.items = d.items.map(({ exerciseId, unit, weight, reps, repsMax }) => ({
+            exerciseId,
+            unit,
+            weight,
+            reps: repsMax || reps,
+          }));
+        }
         render();
       },
       'add-item': () =>
         openPicker({
           onPick: (exId) => {
             const e = ex(exId);
+            if (d.timer.type === 'strength') {
+              d.items.push(toStrengthItem({ exerciseId: exId, unit: e && e.unilateral ? 'side' : 'reps' }, d.timer));
+              return render();
+            }
             const isTimed = ['intervals', 'tabata'].includes(d.timer.type);
             d.items.push({
               exerciseId: exId,
@@ -430,9 +555,19 @@ views.edit = ([id]) => {
         if (!d.items.length) return alert('Add at least one exercise.');
         const wod = {
           id: d.id || uid('wod'),
-          name: d.name.trim() || `${describeTimer(d.timer)} WOD`,
+          name: d.name.trim() || (strength ? 'Strength Workout' : `${describeTimer(d.timer)} WOD`),
           timer: normalizeTimer(d.timer),
-          items: d.items.map((i) => ({ ...i, reps: Math.max(1, Number(i.reps) || 1) })),
+          items: d.items.map((i) => {
+            const reps = Math.max(1, Number(i.reps) || 1);
+            if (!strength) return { ...i, reps };
+            return {
+              ...i,
+              reps,
+              repsMax: Math.max(reps, Number(i.repsMax) || reps),
+              sets: Math.max(1, Number(i.sets) || 1),
+              rest: Math.max(0, Number(i.rest) || 0),
+            };
+          }),
         };
         const idx = userWods.findIndex((w) => w.id === wod.id);
         if (idx >= 0) userWods[idx] = wod;
@@ -448,17 +583,18 @@ views.edit = ([id]) => {
 views.random = () => {
   const r = ui.random;
   const res = r.result;
+  const strength = r.type === 'strength';
   return {
-    title: 'Random WOD',
-    back: '#/',
-    tab: 'home',
+    title: strength ? 'Random Strength' : 'Random WOD',
+    back: strength ? '#/strength' : '#/',
+    tab: strength ? 'strength' : 'home',
     html: `
       <h2>Format</h2>
       <div class="chips wrap">
         ${chip('Surprise me', r.type === 'any', 'r-type', 'any')}
         ${TIMER_TYPES.map((t) => chip(t.label, r.type === t.id, 'r-type', t.id)).join('')}
       </div>
-      ${r.type === 'tabata' ? '' : numberField('Approx. length', 'minutes', r.minutes, { min: 4, max: 60, suffix: 'min' })}
+      ${r.type === 'tabata' || strength ? '' : numberField('Approx. length', 'minutes', r.minutes, { min: 4, max: 60, suffix: 'min' })}
       <h2>Focus</h2>
       <div class="chips wrap">${FOCUSES.map((f) => chip(f.label, r.focus === f.id, 'r-focus', f.id)).join('')}</div>
       <h2>Equipment</h2>
@@ -468,11 +604,13 @@ views.random = () => {
         res
           ? `<div class="card">
               <div class="row between"><strong>${esc(res.name)}</strong>
-              <span class="badge badge-${res.timer.type}">${esc(describeTimer(res.timer))}</span></div>
+              <span class="badge badge-${res.timer.type}">${esc(describeWod(res))}</span></div>
               <ol class="movements">${res.items
                 .map((i) => {
                   const e = ex(i.exerciseId);
                   return `<li><strong>${esc(itemLabel(i))}</strong>${
+                    i.sets != null ? `<div class="muted small">${esc(restLabel(i.rest))} between sets</div>` : ''
+                  }${
                     e && e.parts ? `<div class="muted small">${esc(describeCombo(e, combos))}</div>` : ''
                   }</li>`;
                 })
@@ -767,7 +905,7 @@ views.settings = () => ({
       </div>
       <button class="btn danger" data-action="reset">Erase all data</button>
     </div>
-    <p class="muted small center">KB WOD · v1</p>`,
+    <p class="muted small center">KB WOD · v2</p>`,
   onInput(key, value, el) {
     settings[key] = el.type === 'checkbox' ? el.checked : key === 'prepSeconds' ? Number(value) : value;
     store.saveSettings(settings);
@@ -838,15 +976,152 @@ function startSession(wod, timer) {
     capped: false,
     finalWork: 0,
     interval: null,
+    strength: null,
   };
+  if (t.type === 'strength') {
+    const items = session.wod ? session.wod.items : [];
+    session.strength = {
+      items,
+      steps: buildStrengthPlan(items, t),
+      idx: 0,
+      phase: null,
+      phaseLength: 0,
+      phaseClock: new Clock(),
+      done: [], // logged sets: { itemIndex, set, reps, weight }
+      pendingReps: 0,
+      pendingWeight: '',
+    };
+    if (settings.prepSeconds > 0) {
+      setPhase('prep', settings.prepSeconds);
+      if (settings.voice) say(`Get ready. ${strengthSetSpeech(session.strength.steps[0])}`);
+    } else {
+      startSet();
+    }
+  }
   go('#/run');
   resumeSession();
+}
+
+// ---------------------------------------------------------------- strength session
+
+function strengthItem(step) {
+  const st = session.strength;
+  return st.items[step.itemIndex] || { ...session.timer, exerciseId: null, unit: 'reps' };
+}
+
+function setPhase(phase, length = 0) {
+  const st = session.strength;
+  st.phase = phase;
+  st.phaseLength = length;
+  st.phaseClock = new Clock();
+  st.saidTen = false;
+  session.lastSecond = null;
+  if (session.clock.running) st.phaseClock.start();
+}
+
+function strengthSetSpeech(step) {
+  const item = strengthItem(step);
+  const e = item.exerciseId ? ex(item.exerciseId) : null;
+  const range = repRange(item).replace('–', ' to ').replace('/side', ' each side');
+  return `Set ${step.set} of ${step.sets}${e ? `, ${e.name}` : ''}. ${range} reps`;
+}
+
+function startSet() {
+  const st = session.strength;
+  const step = st.steps[st.idx];
+  const item = strengthItem(step);
+  setPhase('work');
+  // Prefill with what was done on the previous set of this exercise.
+  const prev = [...st.done].reverse().find((d) => d.itemIndex === step.itemIndex);
+  st.pendingReps = prev ? prev.reps : Number(item.repsMax) || Number(item.reps) || 1;
+  st.pendingWeight = prev ? prev.weight : item.weight || '';
+  if (settings.sound) sounds.go();
+  if (settings.voice) say(strengthSetSpeech(step));
+  if (location.hash === '#/run') render();
+}
+
+function completeSet() {
+  const st = session.strength;
+  const step = st.steps[st.idx];
+  st.done.push({
+    itemIndex: step.itemIndex,
+    set: step.set,
+    reps: Math.max(0, Number(st.pendingReps) || 0),
+    weight: String(st.pendingWeight ?? '').trim(),
+  });
+  if (st.idx >= st.steps.length - 1) return finishSession();
+  st.idx++;
+  if (step.rest > 0) {
+    setPhase('rest', step.rest);
+    if (settings.sound) sounds.rest();
+    if (settings.voice) say(`Rest ${spokenDuration(step.rest)}`);
+    render();
+  } else {
+    startSet();
+  }
+}
+
+function strengthTick() {
+  const s = session;
+  const st = s.strength;
+  const t = st.phaseClock.elapsed();
+  if (st.phase === 'prep' || st.phase === 'rest') {
+    const remaining = st.phaseLength - t;
+    if (remaining <= 0) return startSet();
+    const left = Math.ceil(remaining);
+    if (left <= 3 && left !== s.lastSecond) {
+      s.lastSecond = left;
+      if (settings.sound) sounds.tick();
+    }
+    if (st.phase === 'rest' && !st.saidTen && st.phaseLength >= 30 && remaining <= 10) {
+      st.saidTen = true;
+      if (settings.voice) say('Ten seconds');
+    }
+  }
+  updateStrengthDisplay();
+}
+
+function updateStrengthDisplay() {
+  const st = session.strength;
+  const $time = document.getElementById('run-time');
+  if (!$time) return;
+  const t = st.phaseClock.elapsed();
+  const counting = st.phase === 'work';
+  $time.textContent = formatTime(counting ? t : Math.ceil(st.phaseLength - t));
+  const $bar = document.getElementById('run-bar');
+  if ($bar) $bar.style.width = counting ? '0%' : `${Math.min(100, (t / st.phaseLength) * 100)}%`;
+  const $total = document.getElementById('run-total');
+  if ($total) $total.textContent = formatTime(session.clock.elapsed());
+}
+
+/** Per-exercise summary of logged sets, e.g. "8, 8, 7 @ 24 kg". */
+function strengthSummary() {
+  const st = session.strength;
+  const groups = new Map();
+  for (const d of st.done) {
+    if (!groups.has(d.itemIndex)) groups.set(d.itemIndex, []);
+    groups.get(d.itemIndex).push(d);
+  }
+  return [...groups].map(([itemIndex, sets]) => {
+    const item = strengthItem({ itemIndex });
+    const e = item.exerciseId ? ex(item.exerciseId) : null;
+    const side = item.unit === 'side' ? '/side' : '';
+    const weights = [...new Set(sets.map((d) => d.weight))];
+    let text;
+    if (weights.length === 1) {
+      text = sets.map((d) => d.reps).join(', ') + side + (weights[0] ? ` @ ${weights[0]} ${settings.unit}` : '');
+    } else {
+      text = sets.map((d) => (d.weight ? `${d.reps}${side} @ ${d.weight}` : `${d.reps}${side}`)).join(', ') + ` (${settings.unit})`;
+    }
+    return { name: e ? e.name : 'Sets', text, count: sets.length, reps: sets.reduce((n, d) => n + d.reps, 0) };
+  });
 }
 
 function resumeSession() {
   if (!session || session.finished) return;
   unlock();
   session.clock.start();
+  if (session.strength) session.strength.phaseClock.start();
   keepAwake(true);
   clearInterval(session.interval);
   session.interval = setInterval(tick, 100);
@@ -856,6 +1131,7 @@ function resumeSession() {
 function pauseSession() {
   if (!session) return;
   session.clock.pause();
+  if (session.strength) session.strength.phaseClock.pause();
   clearInterval(session.interval);
   keepAwake(false);
 }
@@ -901,6 +1177,7 @@ function onSegmentStart(st) {
 
 function tick() {
   if (!session || session.finished) return;
+  if (session.strength) return strengthTick();
   const elapsed = session.clock.elapsed();
   const st = stateAt(session.segments, elapsed);
 
@@ -944,8 +1221,11 @@ function updateRunDisplay(st) {
 
 function finishSession({ capped = false } = {}) {
   if (!session || session.finished) return;
-  session.finalWork = workElapsed(session.segments, session.clock.elapsed());
+  session.finalWork = session.strength
+    ? session.clock.elapsed()
+    : workElapsed(session.segments, session.clock.elapsed());
   session.clock.pause();
+  if (session.strength) session.strength.phaseClock.pause();
   clearInterval(session.interval);
   session.finished = true;
   session.capped = capped;
@@ -963,8 +1243,194 @@ views.run = () => {
       html: '<p class="muted center pad">No workout running.</p><a class="btn block" href="#/timer">Quick timer</a>',
     };
   }
+  if (session.strength) return session.finished ? strengthResultView() : strengthActiveView();
   return session.finished ? runResultView() : runActiveView();
 };
+
+function exitWorkout() {
+  const s = session;
+  if (s.clock.elapsed() > 0 && !confirm('Exit without saving this workout?')) return;
+  endSession();
+  go(s.wod && s.wod.id && getWod(s.wod.id) ? `#/wod/${s.wod.id}` : '#/timer');
+}
+
+function strengthActiveView() {
+  const s = session;
+  const st = s.strength;
+  const step = st.steps[st.idx];
+  const item = strengthItem(step);
+  const e = item.exerciseId ? ex(item.exerciseId) : null;
+  const running = s.clock.running;
+  const t = st.phaseClock.elapsed();
+  const working = st.phase === 'work';
+  const phaseLabel = st.phase === 'prep' ? 'Get ready' : st.phase === 'rest' ? 'Rest' : `Set ${step.set} of ${step.sets}`;
+  const shown = working ? t : Math.ceil(st.phaseLength - t);
+  const doneHere = st.done.filter((d) => d.itemIndex === step.itemIndex);
+  const target = `${repRange(item)} reps`;
+
+  // What comes after this exercise's last set.
+  const following = st.steps.slice(st.idx + 1).find((x) => x.itemIndex !== step.itemIndex);
+  const followingItem = following ? strengthItem(following) : null;
+  const followingName = followingItem && followingItem.exerciseId ? (ex(followingItem.exerciseId) || {}).name : null;
+
+  const setCard = `<div class="now">
+      <span class="label">${working ? 'Now' : 'Next'} · set ${step.set} of ${step.sets}</span>
+      <span class="now-name">${esc(e ? e.name : 'Strength set')}</span>
+      <span class="target">${esc(target)}${item.weight ? ` <span class="weight">${esc(item.weight)} ${esc(settings.unit)}</span>` : ''}</span>
+      ${e && e.parts ? `<span class="small muted">1 rep = ${esc(describeCombo(e, combos))}</span>` : ''}
+    </div>`;
+
+  return {
+    title: e ? e.name : 'Strength',
+    fullscreen: true,
+    html: `
+      <div class="run phase-${st.phase}${running ? '' : ' paused'}">
+        <div class="run-top">
+          <button class="link" data-action="exit">✕ Exit</button>
+          <span class="run-desc">${st.done.length} / ${st.steps.length} sets</span>
+          <span class="run-elapsed" id="run-total">${formatTime(s.clock.elapsed())}</span>
+        </div>
+        <div class="run-phase">${esc(phaseLabel)}</div>
+        <div class="run-time" id="run-time">${formatTime(shown)}</div>
+        <div class="run-progress"><div id="run-bar"></div></div>
+        ${
+          working
+            ? ''
+            : `<div class="rest-adjust">
+                <button class="btn" data-action="rest-minus">−15s</button>
+                <button class="btn primary" data-action="skip-rest">Skip ▸</button>
+                <button class="btn" data-action="rest-plus">+15s</button>
+              </div>`
+        }
+        <div class="run-body">
+          ${setCard}
+          ${
+            working
+              ? `<div class="card set-log">
+                  <div class="row gap wrap">
+                    ${numberField(`Reps done${item.unit === 'side' ? ' (per side)' : ''}`, 'pendingReps', st.pendingReps, { min: 0, max: 100 })}
+                    ${
+                      !e || e.category !== 'bodyweight'
+                        ? `<label class="field narrow"><span>Weight (${esc(settings.unit)})</span>
+                            <input type="text" inputmode="decimal" data-bind="pendingWeight" value="${esc(st.pendingWeight)}" placeholder="—"></label>`
+                        : ''
+                    }
+                  </div>
+                </div>
+                <button class="btn success block lg set-done" data-action="set-done">✓ Set done</button>`
+              : ''
+          }
+          ${
+            doneHere.length
+              ? `<div class="done-sets"><span class="label">Done</span>${doneHere
+                  .map((d) => `<span class="set-chip">${d.reps}${d.weight ? ` @ ${esc(d.weight)}` : ''}</span>`)
+                  .join('')}</div>`
+              : ''
+          }
+          ${
+            followingName && step.set === step.sets
+              ? `<div class="next"><span class="label">Then</span> ${esc(followingName)}</div>`
+              : ''
+          }
+        </div>
+        <div class="run-controls">
+          ${
+            running
+              ? `<button class="btn lg grow" data-action="pause">❚❚ Pause</button>`
+              : `<button class="btn primary lg grow" data-action="resume">▶ Resume</button>`
+          }
+          <button class="btn lg" data-action="end">Finish</button>
+        </div>
+      </div>`,
+    onInput(key, value) {
+      st[key] = value;
+    },
+    actions: {
+      'set-done': () => completeSet(),
+      'skip-rest': () => startSet(),
+      'rest-plus': () => {
+        st.phaseLength += 15;
+        st.saidTen = false;
+        updateStrengthDisplay();
+      },
+      'rest-minus': () => {
+        st.phaseLength = Math.max(st.phaseClock.elapsed() + 1, st.phaseLength - 15);
+        updateStrengthDisplay();
+      },
+      pause: () => (pauseSession(), render()),
+      resume: () => (resumeSession(), render()),
+      end: () => {
+        if (confirm(st.done.length ? 'Finish the workout now?' : 'No sets logged yet. Finish anyway?')) finishSession();
+      },
+      exit: exitWorkout,
+    },
+  };
+}
+
+function strengthResultView() {
+  const s = session;
+  const name = s.wod ? s.wod.name : 'Strength sets';
+  const summary = strengthSummary();
+  const totalSets = summary.reduce((n, x) => n + x.count, 0);
+  const totalReps = summary.reduce((n, x) => n + x.reps, 0);
+  return {
+    title: 'Workout complete',
+    fullscreen: true,
+    html: `
+      <div class="run phase-done">
+        <div class="done-hero">
+          <div class="done-icon">🏆</div>
+          <h1>Strong work!</h1>
+          <p>${esc(name)} · ${totalSets} sets · ${totalReps} reps</p>
+          <p class="run-time small-time">${formatTime(s.finalWork)}</p>
+        </div>
+        <div class="card stack">
+          ${
+            summary.length
+              ? summary
+                  .map((x) => `<div><strong>${esc(x.name)}</strong><div class="muted">${esc(x.text)}</div></div>`)
+                  .join('')
+              : '<p class="muted">No sets logged.</p>'
+          }
+        </div>
+        <div class="card stack result-form">
+          <label class="field"><span>Notes</span>
+            <textarea data-bind="notes" rows="3" placeholder="How did it feel? Go heavier next time?"></textarea>
+          </label>
+        </div>
+        <div class="run-controls">
+          <button class="btn lg" data-action="discard">Discard</button>
+          <button class="btn primary lg grow" data-action="save">Save to log</button>
+        </div>
+      </div>`,
+    onInput(key, value) {
+      s.notes = value;
+    },
+    actions: {
+      discard: () => {
+        if (!confirm('Discard this workout?')) return;
+        endSession();
+        go('#/strength');
+      },
+      save: () => {
+        const lines = summary.map((x) => `${x.name}: ${x.text}`);
+        log.unshift({
+          id: uid('log'),
+          date: new Date().toISOString(),
+          wodId: s.wod ? s.wod.id : null,
+          wodName: name,
+          timerDesc: `Strength · ${totalSets} sets · ${totalReps} reps`,
+          result: lines.join('\n') || 'No sets logged',
+          notes: (s.notes || '').trim(),
+          duration: Math.round(s.finalWork),
+        });
+        store.saveLog(log);
+        endSession();
+        go('#/log');
+      },
+    },
+  };
+}
 
 function runActiveView() {
   const s = session;
@@ -1062,11 +1528,7 @@ function runActiveView() {
       end: () => {
         if (confirm('End the workout now?')) finishSession();
       },
-      exit: () => {
-        if (s.clock.elapsed() > 0 && !confirm('Exit without saving this workout?')) return;
-        endSession();
-        go(s.wod && s.wod.id && getWod(s.wod.id) ? `#/wod/${s.wod.id}` : '#/timer');
-      },
+      exit: exitWorkout,
     },
   };
 }
@@ -1155,6 +1617,7 @@ const routes = [
   [/^#\/edit\/([^/]+)$/, 'edit'],
   [/^#\/random$/, 'random'],
   [/^#\/timer$/, 'timer'],
+  [/^#\/strength$/, 'strength'],
   [/^#\/run$/, 'run'],
   [/^#\/library$/, 'library'],
   [/^#\/exercise\/([^/]+)$/, 'exercise'],
@@ -1200,9 +1663,7 @@ function refreshTotals() {
   if (!p || !current) return;
   const t = location.hash === '#/timer' ? ui.quick : ui.draft && ui.draft.timer;
   if (!t) return;
-  const total = totalDuration(t);
-  const blurb = (TIMER_TYPES.find((tt) => tt.id === normalizeTimer(t).type) || {}).blurb || '';
-  p.textContent = `${blurb}${Number.isFinite(total) ? ` · total ${formatTime(total)}` : ''}`;
+  p.textContent = timerHint(t, location.hash === '#/timer' ? 'quick' : 'timer');
 }
 
 $main.addEventListener('click', (e) => {

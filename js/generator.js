@@ -17,7 +17,7 @@ export const EQUIPMENT = [
 ];
 
 // Movements that are normally held for time rather than counted.
-const TIMED = new Set(['plank', 'hollow-hold']);
+const TIMED = new Set(['plank', 'hollow-hold', 'side-plank', 'wall-sit', 'kb-farmer-carry', 'kb-rack-carry', 'kb-waiters-carry']);
 
 function musclesOf(ex, all) {
   if (!ex.parts) return ex.muscles || [];
@@ -72,6 +72,7 @@ export function generateWod({ type = 'any', minutes = 15, focus = 'full', equipm
   }
 
   if (type === 'any') type = pick(['amrap', 'emom', 'fortime', 'intervals', 'tabata'], rand);
+  if (type === 'strength') return generateStrength(pool, focus, rand);
   minutes = Math.max(4, Math.round(minutes));
 
   let timer;
@@ -125,4 +126,44 @@ export function generateWod({ type = 'any', minutes = 15, focus = 'full', equipm
 
   const focusLabel = (FOCUSES.find((f) => f.id === focus) || FOCUSES[0]).label;
   return { name: `Random ${focusLabel} WOD`, timer, items };
+}
+
+// Conditioning / flow moves that don't make sense as heavy sets.
+const NOT_STRENGTH = new Set([
+  'burpee', 'mountain-climber', 'jumping-jack', 'high-knees', 'jump-squat', 'jump-lunge', 'skater-jump',
+  'butterfly-kicks', 'flutter-kicks', 'bear-crawl', 'inchworm', 'kb-around-the-world', 'kb-figure-8',
+  'kb-swing', 'kb-single-arm-swing', 'kb-swing-american', 'kb-russian-twist',
+]);
+
+// Rep schemes: [sets, reps from, reps to, rest seconds].
+const STRENGTH_SCHEMES = [
+  [5, 5, 5, 120],
+  [5, 6, 8, 90],
+  [4, 6, 8, 90],
+  [4, 8, 10, 75],
+  [3, 10, 12, 60],
+];
+
+function generateStrength(pool, focus, rand) {
+  // Strength work wants countable, loadable lifts: no timed holds or conditioning moves.
+  let lifts = pool.filter(
+    (e) => !TIMED.has(e.id) && !NOT_STRENGTH.has(e.id) && e.category !== 'combo',
+  );
+  if (lifts.length < 3) lifts = pool.filter((e) => !TIMED.has(e.id));
+  const count = 3 + Math.floor(rand() * 2);
+  const chosen = shuffle(lifts, rand).slice(0, Math.min(count, lifts.length));
+  const bodyweightOnly = chosen.every((e) => e.category === 'bodyweight');
+  const items = chosen.map((ex, i) => {
+    // Heavier, lower-rep work first; accessories later.
+    const [sets, reps, repsMax, rest] = bodyweightOnly
+      ? [4, 10, 15, 60]
+      : STRENGTH_SCHEMES[Math.min(STRENGTH_SCHEMES.length - 1, i + Math.floor(rand() * 2))];
+    return { exerciseId: ex.id, sets, reps, repsMax, rest, unit: ex.unilateral ? 'side' : 'reps' };
+  });
+  const focusLabel = (FOCUSES.find((f) => f.id === focus) || FOCUSES[0]).label;
+  return {
+    name: `Random ${focusLabel} Strength`,
+    timer: { ...DEFAULT_TIMER.strength },
+    items,
+  };
 }

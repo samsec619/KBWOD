@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, serve it cache-first, refresh in the background.
 // Bump CACHE when shipping changes so clients pick up the new files.
-const CACHE = 'kbwod-v1';
+const CACHE = 'kbwod-v2';
 const ASSETS = [
   './',
   './index.html',

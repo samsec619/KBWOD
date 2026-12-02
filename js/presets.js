@@ -87,4 +87,55 @@ export const PRESET_WODS = [
       { exerciseId: 'butterfly-kicks', reps: 20, unit: 'reps' },
     ],
   },
+
+  // ---------- Strength (sets × reps with rest) ----------
+  // Item fields: sets, reps (low end), repsMax (high end), rest (seconds between sets).
+  {
+    id: 'preset-strength-lower',
+    preset: true,
+    name: 'Lower Body Strength',
+    timer: { type: 'strength', sets: 5, reps: 6, repsMax: 8, rest: 90 },
+    items: [
+      { exerciseId: 'kb-goblet-squat', sets: 5, reps: 6, repsMax: 8, rest: 90, unit: 'reps' },
+      { exerciseId: 'kb-split-squat', sets: 4, reps: 6, repsMax: 8, rest: 90, unit: 'side' },
+      { exerciseId: 'kb-stiff-leg-deadlift', sets: 4, reps: 8, repsMax: 10, rest: 90, unit: 'reps' },
+      { exerciseId: 'kb-single-leg-deadlift', sets: 3, reps: 8, repsMax: 8, rest: 60, unit: 'side' },
+    ],
+  },
+  {
+    id: 'preset-strength-5x5',
+    preset: true,
+    name: 'Double Bell 5×5',
+    timer: { type: 'strength', sets: 5, reps: 5, repsMax: 5, rest: 120 },
+    items: [
+      { exerciseId: 'kb-double-front-squat', sets: 5, reps: 5, repsMax: 5, rest: 120, unit: 'reps' },
+      { exerciseId: 'kb-double-press', sets: 5, reps: 5, repsMax: 5, rest: 120, unit: 'reps' },
+      { exerciseId: 'kb-double-deadlift', sets: 5, reps: 5, repsMax: 5, rest: 120, unit: 'reps' },
+    ],
+  },
+  {
+    id: 'preset-strength-upper',
+    preset: true,
+    name: 'Upper Body Builder',
+    timer: { type: 'strength', sets: 4, reps: 8, repsMax: 12, rest: 75 },
+    items: [
+      { exerciseId: 'kb-floor-press', sets: 4, reps: 8, repsMax: 10, rest: 90, unit: 'reps' },
+      { exerciseId: 'kb-bent-over-row', sets: 4, reps: 8, repsMax: 10, rest: 75, unit: 'side' },
+      { exerciseId: 'kb-press', sets: 3, reps: 6, repsMax: 8, rest: 90, unit: 'side' },
+      { exerciseId: 'kb-curl', sets: 3, reps: 10, repsMax: 12, rest: 60, unit: 'reps' },
+      { exerciseId: 'kb-overhead-triceps', sets: 3, reps: 10, repsMax: 12, rest: 60, unit: 'reps' },
+    ],
+  },
+  {
+    id: 'preset-strength-full',
+    preset: true,
+    name: 'Full Body Strength',
+    timer: { type: 'strength', sets: 5, reps: 6, repsMax: 8, rest: 90 },
+    items: [
+      { exerciseId: 'kb-bulgarian-split-squat', sets: 4, reps: 6, repsMax: 8, rest: 90, unit: 'side' },
+      { exerciseId: 'kb-gorilla-row', sets: 4, reps: 6, repsMax: 8, rest: 90, unit: 'side' },
+      { exerciseId: 'combo-clean-press', sets: 5, reps: 3, repsMax: 5, rest: 90, unit: 'side' },
+      { exerciseId: 'kb-sumo-deadlift', sets: 4, reps: 8, repsMax: 10, rest: 90, unit: 'reps' },
+    ],
+  },
 ];

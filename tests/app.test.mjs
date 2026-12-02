@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EXERCISES, findExercise, describeCombo } from '../js/exercises.js';
-import { buildSegments, stateAt, workElapsed, formatTime, totalDuration, describeTimer, Clock } from '../js/timer.js';
+import { buildSegments, stateAt, workElapsed, formatTime, totalDuration, describeTimer, Clock, buildStrengthPlan, repRange } from '../js/timer.js';
 import { PRESET_WODS } from '../js/presets.js';
 import { generateWod } from '../js/generator.js';
 
@@ -12,6 +12,7 @@ const REQUIRED = [
   'Kettlebell Single Leg Deadlift', 'Reverse Lunge', 'Double Kettlebell Front Squat', 'Kettlebell Clean',
   'Kettlebell Press', 'Kettlebell Snatch', 'Kettlebell Double Deadlift', 'Kettlebell Floor Press',
   'Kettlebell Bottoms Up Press', 'Kettlebell High Pull', 'Kettlebell Curl', 'Kettlebell Overhead Triceps Extension',
+  'Kettlebell Split Squat', 'Kettlebell Bulgarian Split Squat', 'Split Squat',
 ];
 
 test('library contains every required exercise', () => {
@@ -89,7 +90,7 @@ test('clock pauses', () => {
 test('generator produces valid WODs for every combination', () => {
   let seed = 1;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (const type of ['any', 'amrap', 'emom', 'fortime', 'intervals', 'tabata'])
+  for (const type of ['any', 'amrap', 'emom', 'fortime', 'intervals', 'tabata', 'strength'])
     for (const focus of ['full', 'upper', 'lower', 'core'])
       for (const equipment of ['mixed', 'kettlebell', 'bodyweight'])
         for (let n = 0; n < 5; n++) {
@@ -100,5 +101,31 @@ test('generator produces valid WODs for every combination', () => {
             assert.ok(i.reps >= 1);
           }
           assert.ok(totalDuration(w.timer) > 0);
+          if (type === 'strength') {
+            assert.equal(w.timer.type, 'strength');
+            for (const i of w.items) assert.ok(i.sets >= 1 && i.repsMax >= i.reps && i.rest >= 0);
+          }
         }
+});
+
+test('strength plan: 5 sets of 6-8 with 90s rest, no rest after the final set', () => {
+  const items = [
+    { exerciseId: 'kb-goblet-squat', sets: 5, reps: 6, repsMax: 8, rest: 90, unit: 'reps' },
+    { exerciseId: 'kb-split-squat', sets: 3, reps: 8, repsMax: 8, rest: 60, unit: 'side' },
+  ];
+  const plan = buildStrengthPlan(items, { type: 'strength' });
+  assert.equal(plan.length, 8);
+  assert.deepEqual(plan.slice(0, 5).map((s) => s.set), [1, 2, 3, 4, 5]);
+  assert.equal(plan[4].rest, 90); // rest before moving to the next exercise
+  assert.equal(plan[5].itemIndex, 1);
+  assert.equal(plan.at(-1).rest, 0);
+  assert.equal(repRange(items[0]), '6–8');
+  assert.equal(repRange(items[1]), '8/side');
+});
+
+test('quick strength timer without exercises uses the config', () => {
+  const plan = buildStrengthPlan([], { type: 'strength', sets: 5, rest: 90 });
+  assert.equal(plan.length, 5);
+  assert.equal(plan[0].rest, 90);
+  assert.equal(totalDuration({ type: 'strength' }), Infinity);
 });

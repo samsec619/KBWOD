@@ -8,7 +8,8 @@ A kettlebell & bodyweight workout-of-the-day app that runs in any browser and in
   - 10 s get-ready countdown, 3-2-1 beeps, voice announcements of the current/next exercise
   - Round counter for AMRAP / For Time, pause/resume, keeps the screen awake
   - Movements rotate each round in EMOM / Interval / Tabata workouts
-- **Exercise library:** 40+ kettlebell and bodyweight movements with coaching cues, searchable by name or muscle
+- **Strength:** sets × rep ranges with a rest timer between sets (e.g. 5 sets of 6–8 reps, 1:30 rest). Tap *Set done*, log reps and weight, and the rest countdown (adjustable ±15 s or skippable) leads into the next set. Featured strength workouts, a strength builder, random strength workouts and a plain sets & rest timer.
+- **Exercise library:** 80+ kettlebell and bodyweight movements with coaching cues, searchable by name or muscle
 - **Combos:** built-in combos (e.g. 2 swings + 4 goblet squats = 1 rep) and a builder for your own
 - **WODs:** 7 featured workouts, your own WOD builder (reps, reps/side, seconds, bell weight), random WOD generator (format, length, focus, equipment)
 - **Log:** save results (rounds + reps, time, notes) after each workout; export/import backups as JSON

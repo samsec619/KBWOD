@@ -102,6 +102,7 @@ button { touch-action: manipulation; cursor: pointer; }
 }
 .tabs a {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -219,6 +220,7 @@ body.fullscreen .main { padding: calc(var(--safe-top) + 8px) 16px calc(var(--saf
 .badge-fortime { color: var(--green); }
 .badge-intervals { color: var(--purple); }
 .badge-tabata { color: var(--amber); }
+.badge-strength { color: var(--red); }
 .tiny-badge { font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: var(--surface-2); color: var(--accent); vertical-align: middle; }
 .weight { font-size: 13px; color: var(--amber); margin-left: 6px; }
 
@@ -359,9 +361,18 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; text-align: center; }
 .stat-num { display: block; font-size: 26px; font-weight: 800; color: var(--accent); }
 .stat-label { font-size: 12px; color: var(--muted); }
-.result { font-size: 18px; font-weight: 700; margin: 6px 0; }
+.result { font-size: 18px; font-weight: 700; margin: 6px 0; white-space: pre-line; }
 
 /* ---------- run screen ---------- */
+
+.rest-adjust { display: flex; gap: 10px; justify-content: center; margin-top: 16px; }
+.rest-adjust .btn { margin: 0; min-width: 84px; }
+.target { font-size: 18px; font-weight: 600; color: var(--phase); }
+.set-log { margin-bottom: 10px; }
+.set-log .field { margin: 0; }
+.set-done { min-height: 64px; font-size: 20px; }
+.done-sets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+.set-chip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .run {
   --phase: var(--muted);
