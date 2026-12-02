@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/kettlebell-wod-app-4wix02]
   workflow_dispatch:
 
 permissions:
